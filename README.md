@@ -1,138 +1,133 @@
-# Multi-Agent Data Analyst
+# محلل البيانات متعدد الوكلاء (Multi-Agent Data Analyst)
 
-> Upload a CSV, and a system of **4 AI agents** collaborates to analyze it automatically: data exploration, analysis planning, Python code generation **and execution**, then natural-language insights.
+> ارفع ملف CSV، وسيعمل نظام مكوّن من **4 وكلاء ذكاء اصطناعي** معًا لتحليله تلقائيًا: استكشاف البيانات، وتخطيط التحليل، وتوليد كود Python **وتنفيذه**، ثم صياغة استنتاجات بلغة طبيعية.
 
-Built with **LangGraph**, this project goes beyond a simple "call an LLM" wrapper: it implements real multi-agent orchestration with shared state, structured output, a **self-correction loop**, and **sandboxed code execution** whose security trade-offs are deliberate and documented.
-
----
-
-## What it does
-
-Given any CSV file, the system:
-
-1. **inspects** the data (columns, types, missing values, statistics);
-2. **decides** which analyses and visualizations are relevant;
-3. **writes Python code** (pandas + Plotly), **executes it**, and **fixes itself** if the code fails;
-4. **interprets** the resulting charts and **writes** readable insights.
-
-Everything is driven through a **Streamlit** web interface: upload a CSV, click run, and get interactive charts alongside a written analysis.
-
-The system is **data-agnostic**: no column name is hard-coded. It adapts to the structure it *discovers*, so it works on datasets other than the one used during development.
+بُني هذا المشروع باستخدام **LangGraph**، وهو يتجاوز مجرد غلاف بسيط لاستدعاء نموذج لغوي كبير (LLM)؛ إذ يطبّق تنسيقًا حقيقيًا لأنظمة متعددة الوكلاء مع حالة مشتركة (Shared State)، ومخرجات مهيكلة (Structured Output)، و**حلقة تصحيح ذاتي**، و**بيئة معزولة لتنفيذ الكود** مع توثيق واضح ومدروس لمقايضات الأمان فيها.
 
 ---
 
-## Architecture
+## ماذا يفعل النظام؟
 
-Four agents collaborate through a **shared state** (a common "whiteboard"). Agents never call each other directly: each reads what it needs from the state and writes its own contribution back. This decoupling makes every agent independently testable and replaceable.
+عند تزويده بأي ملف CSV، يقوم النظام بما يلي:
+
+1. **فحص** البيانات (الأعمدة، الأنواع، القيم المفقودة، والإحصاءات).
+2. **تحديد** التحليلات والرسوم البيانية الأنسب للبيانات.
+3. **كتابة كود Python** (باستخدام pandas وPlotly)، و**تنفيذه**، و**تصحيحه ذاتيًا** في حال فشل التنفيذ.
+4. **تفسير** الرسوم البيانية الناتجة و**كتابة** استنتاجات واضحة وسهلة القراءة.
+
+يُدار كل ذلك عبر واجهة ويب مبنية بـ **Streamlit**: ارفع ملف CSV، واضغط على تشغيل، لتحصل على رسوم بيانية تفاعلية مصحوبة بتحليل مكتوب.
+
+النظام **غير مرتبط ببنية بيانات محددة (Data-agnostic)**: لا يوجد أي اسم عمود مكتوب بشكل ثابت داخل الكود، بل يتكيّف النظام مع البنية التي *يكتشفها* بنفسه، مما يجعله يعمل على مجموعات بيانات مختلفة تمامًا عن تلك المستخدمة أثناء التطوير.
+
+---
+
+## البنية المعمارية
+
+يتعاون الوكلاء الأربعة عبر **حالة مشتركة** (تعمل بمثابة "لوح أبيض" مشترك). لا يستدعي الوكلاء بعضهم بعضًا مباشرة؛ بل يقرأ كل وكيل ما يحتاجه من الحالة المشتركة ثم يكتب مساهمته فيها. هذا الفصل يجعل كل وكيل قابلًا للاختبار والاستبدال بشكل مستقل.
 
 ```mermaid
 graph TD
-    START([CSV uploadé]) --> EXP[ Explorer<br/>deterministic pandas profiling]
-    EXP --> PLAN[ Planner<br/>LLM + structured Pydantic output]
-    PLAN --> CODE[ Coder<br/>generates + executes code in a sandbox]
-    CODE -->|success| WRITE[ Writer<br/>natural-language insights]
-    CODE -->|error, retries left| CODE
-    CODE -->|give up after 3 attempts| WRITE
-    WRITE --> END([Graphiques + insights])
+    START([رفع ملف CSV]) --> EXP[المستكشف - Explorer<br/>تحليل إحصائي حتمي باستخدام pandas]
+    EXP --> PLAN[المخطط - Planner<br/>LLM + مخرجات مهيكلة عبر Pydantic]
+    PLAN --> CODE[المبرمج - Coder<br/>توليد الكود + تنفيذه في بيئة معزولة]
+    CODE -->|نجاح| WRITE[الكاتب - Writer<br/>صياغة الاستنتاجات بلغة طبيعية]
+    CODE -->|خطأ مع بقاء محاولات| CODE
+    CODE -->|التوقف بعد 3 محاولات| WRITE
+    WRITE --> END([الرسوم البيانية + الاستنتاجات])
+
 ```
 
-| Agent | Role | Tool | Why this choice |
-|-------|------|------|-----------------|
-| **Explorer** | Profiles the dataset (facts) | pandas, **deterministic** | Counting rows or detecting types are *facts*: compute them exactly, don't ask an LLM (hallucination risk). |
-| **Planner** | Decides the analyses | LLM + **structured output** | Its output feeds the Coder → enforce a Pydantic schema (a machine *contract*), not free text. |
-| **Coder** | Generates and runs the code | LLM + **sandbox** + **retry loop** | Its output must actually *run*: isolated execution, plus self-correction on error (see below). |
-| **Writer** | Writes the insights | LLM, **free text** | Its deliverable is prose for a human → no schema, and a higher temperature for a natural tone. |
+| الوكيل | الدور | الأداة | سبب هذا الاختيار |
+| --- | --- | --- | --- |
+| **Explorer (المستكشف)** | تحليل خصائص مجموعة البيانات (الحقائق) | pandas، **بشكل حتمي (Deterministic)** | عدّ الصفوف أو اكتشاف أنواع البيانات هي *حقائق*: تُحسب بدقة برمجيًا، ولا يُترك أمرها لنموذج لغوي (لتجنب مخاطر الهلوسة). |
+| **Planner (المخطط)** | تحديد التحليلات المطلوبة | LLM + **مخرجات مهيكلة** | مخرجاته تغذي وكيل البرمجة ← لذا يُفرض مخطط Pydantic (كـ *عقد* برمجي)، وليس نصًا حرًا. |
+| **Coder (المبرمج)** | توليد الكود وتنفيذه | LLM + **بيئة معزولة** + **حلقة إعادة محاولة** | يجب أن تكون مخرجاته *قابلة للتنفيذ فعليًا*: تنفيذ معزول، مع تصحيح ذاتي عند حدوث الأخطاء (انظر أدناه). |
+| **Writer (الكاتب)** | كتابة الاستنتاجات | LLM، **نص حر** | مخرجاته نصوص موجهة للإنسان ← لا حاجة لمخطط مهيكل، مع درجة حرارة (Temperature) أعلى لأسلوب طبيعي وسلس. |
 
 ---
 
-## Multi-agent concepts demonstrated
+## مفاهيم الأنظمة متعددة الوكلاء المُطبَّقة
 
-This project was an opportunity to apply concrete agentic-system patterns:
+شكّل هذا المشروع فرصة لتطبيق أنماط عملية في هندسة الأنظمة الوكيلة (Agentic Systems):
 
-- **Shared state & reducers** — a typed state (`TypedDict`) where each field has an update policy: some *overwrite* (latest result), others *accumulate* (`operator.add`) to keep a memory of past attempts.
-- **Structured output as a contract between agents** — when one agent feeds another, a Pydantic schema is enforced; when it produces for a human, free text is allowed.
-- **Self-correction loop (conditional edge)** — after the Coder, a routing function inspects the state: on error, the **failed code + error message** are sent back to the Coder so it can fix itself, bounded by a counter (`MAX_CODE_ATTEMPTS`).
-- **Anti-hallucination grounding** — the Explorer establishes the facts; the LLM agents reason over them without inventing, and outputs are *verified* (filtering out any non-existent columns proposed by the Planner) rather than trusted blindly.
-- **Engine / interface separation** — the LangGraph graph is a reusable engine; Streamlit is just a façade on top of it.
-
----
-
-## Security: executing LLM-generated code
-
-This is the trickiest — and most interesting — part of the project. Running code written by an LLM is dangerous. The chosen approach is deliberately **honest about both its guarantees and its limits**.
-
-**Assumed threat model:** **local** use, on user-provided data, with a non-adversarial LLM. The main risk is therefore not malicious code, but **buggy** code (wrong column, infinite loop…).
-
-**Isolation in place** (via `subprocess`):
-
-| Threat | Protected? | How |
-|--------|:---------:|-----|
-| Code crashes the application | ✅ | Runs in a **separate process** |
-| Code loops forever | ✅ | **Timeout** on the subprocess |
-| Code reads the API key (`OPENAI_API_KEY`) | ✅ | **Minimal environment**: no secrets passed to the child process |
-| Code writes/deletes files | ❌ | *Not protected* — subprocess inherits the user's permissions |
-| Code accesses the network | ❌ | *Not protected* |
-
-**`subprocess` reduces the blast radius, but is not a true sandbox.** The last two rows would require strong isolation (Docker / gVisor / a cloud sandbox such as E2B or Modal).
+* **الحالة المشتركة والمُخفِّضات (Shared State & Reducers)** — حالة ذات أنواع محددة (`TypedDict`) يمتلك فيها كل حقل سياسة تحديث: بعض الحقول *تستبدل* القيمة السابقة (لأحدث نتيجة)، وبعضها *تراكم* القيم (`operator.add`) للاحتفاظ بذاكرة للمحاولات السابقة.
+* **المخرجات المهيكلة كعقد بين الوكلاء** — عندما يغذي وكيلٌ وكيلًا آخر، يُفرض مخطط Pydantic؛ أما عندما يوجّه مخرجاته للمستخدم البشري، فيُسمح بالنص الحر.
+* **حلقة التصحيح الذاتي (Conditional Edge)** — بعد عمل وكيل البرمجة (Coder)، تفحص دالة توجيه (Routing Function) الحالة: عند حدوث خطأ، يُعاد إرسال **الكود الفاشل + رسالة الخطأ** إلى المبرمج ليصلح نفسه، ضمن حد أقصى للمحاولات (`MAX_CODE_ATTEMPTS`).
+* **التأصيل لمنع الهلوسة (Anti-hallucination Grounding)** — يثبّت المستكشف (Explorer) الحقائق أولًا؛ ثم يستنتج الوكلاء المعتمدون على النماذج اللغوية بناءً عليها دون اختلاق، كما تُفحص المخرجات (مثل تصفية أي أسماء أعمدة غير موجودة يقترحها المخطط) بدلًا من الوثوق بها بشكل أعمى.
+* **فصل المحرك عن الواجهة** — يعمل رسم LangGraph كمحرك قابل لإعادة الاستخدام، بينما تمثل Streamlit مجرد واجهة فوقه.
 
 ---
 
-##  Tech stack
+## الأمان: تنفيذ الكود المُولَّد بواسطة نماذج اللغة الكبيرة
 
-- **Orchestration:** LangGraph (shared state, nodes, conditional edges)
-- **LLM:** OpenAI (`gpt-4.1-mini`) via `langchain-openai`, with Pydantic structured output
-- **Data & visualization:** pandas, Plotly
-- **Interface:** Streamlit
-- **Python:** 3.12
+هذا هو الجزء الأكثر حساسية — وإثارة للاهتمام — في المشروع. فتشغيل كود يكتبه نموذج لغوي ينطوي على مخاطر. والنهج المتبع هنا **صريح ومباشر بشأن ما يضمنه وما لا يضمنه**.
+
+**نموذج التهديد المفترض:** استخدام **محلي**، على بيانات يقدّمها المستخدم نفسه، ومع نموذج لغوي غير عدائي. لذا فإن الخطر الرئيسي ليس كودًا خبيثًا، بل كود **مليء بالأخطاء** (اسم عمود خاطئ، حلقة لا نهائية...).
+
+**العزل المطبّق حاليًا** (عبر `subprocess`):
+
+| التهديد | هل هو محمي؟ | الكيفية |
+| --- | --- | --- |
+| تعطيل الكود للتطبيق بالكامل | ✅ | يعمل في **عملية منفصلة (Separate Process)** |
+| دخول الكود في حلقة لا نهائية | ✅ | تحديد **مهلة زمنية (Timeout)** للعملية الفرعية |
+| قراءة الكود لمفتاح API (`OPENAI_API_KEY`) | ✅ | **بيئة متغيرات مصغّرة**: لا تُمرَّر أي أسرار إلى العملية الفرعية |
+| كتابة أو حذف ملفات من النظام | ❌ | *غير محمي* — ترث العملية الفرعية صلاحيات المستخدم |
+| وصول الكود إلى الشبكة | ❌ | *غير محمي* |
+
+**يقلّل `subprocess` من نطاق الضرر، لكنه ليس بيئة عزل حقيقية (Sandbox).** تتطلب الحالتان الأخيرتان عزلًا قويًا (مثل Docker أو gVisor أو بيئة سحابية معزولة مثل E2B أو Modal).
 
 ---
 
-## 📁 Project structure
+## التقنيات المستخدمة
+
+* **التنسيق (Orchestration):** LangGraph (الحالة المشتركة، العقد، المسارات الشرطية)
+* **النموذج اللغوي (LLM):** OpenAI (`gpt-4.1-mini`) عبر `langchain-openai`، مع مخرجات مهيكلة بواسطة Pydantic
+* **البيانات والرسوم البيانية:** pandas، Plotly
+* **الواجهة:** Streamlit
+* **لغة البرمجة:** Python 3.12
+
+---
+
+## 📁 هيكل المشروع
 
 ```
 data-analyst-agents/
-├── app.py            # Streamlit interface (upload, run, display)
-├── graph.py          # LangGraph graph construction + conditional routing
-├── state.py          # Shared-state definition (TypedDict + reducers)
-├── config.py         # Centralized configuration (API key, model, constants)
-├── data_io.py        # CSV loading and validation
-├── explorer.py       # Explorer agent (pandas profiling)
-├── planner.py        # Planner agent (LLM + Pydantic schema)
-├── coder.py          # Coder agent (generation + execution + self-correction)
-├── execute.py   # Isolated execution sandbox (subprocess + timeout)
-├── writer.py         # Writer agent (interpretation + writing)
+├── app.py            # واجهة Streamlit (رفع الملف، التشغيل، العرض)
+├── graph.py          # بناء رسم LangGraph + التوجيه الشرطي
+├── state.py          # تعريف الحالة المشتركة (TypedDict + reducers)
+├── config.py         # الإعدادات المركزية (مفتاح API، النموذج، الثوابت)
+├── data_io.py        # تحميل ملفات CSV والتحقق من صحتها
+├── explorer.py       # وكيل الاستكشاف (تحليل البيانات عبر pandas)
+├── planner.py        # وكيل التخطيط (LLM + مخطط Pydantic)
+├── coder.py          # وكيل البرمجة (التوليد + التنفيذ + التصحيح الذاتي)
+├── execute.py        # بيئة التنفيذ المعزولة (subprocess + timeout)
+├── writer.py         # وكيل الكتابة (التفسير + صياغة الاستنتاجات)
 ├── requirements.txt
-└── .env              # API key (not committed)
+└── .env              # مفتاح API (لا يُرفع إلى Git)
+
 ```
 
 ---
 
-## 🚀 Setup & run
+## 🚀 التثبيت والتشغيل
 
-**Requirements:** Python 3.12 and an OpenAI API key.
+**المتطلبات:** Python 3.12 ومفتاح OpenAI API.
 
 ```bash
-# 1. Clone the repo
-git clone https://github.com/Maggydata/ai-data-analyst-langgraph.git
+# 1. استنساخ المستودع
+git clone https://github.com/engneeraziz997-hue/Multi-Agent-Data-Analyst.git
 
-# 2. Create the virtual environment and install dependencies
+# 2. إنشاء البيئة الافتراضية وتثبيت الحزم المطلوبة
 python3.12 -m venv venv
-source venv/bin/activate          # Windows: venv\Scripts\activate
+source venv/bin/activate          # في ويندوز: venv\Scripts\activate
 pip install -r requirements.txt
 
-# 3. Configure the API key
+# 3. إعداد مفتاح API
 echo "OPENAI_API_KEY=sk-..." > .env
 
-# 4. Launch the app
+# 4. تشغيل التطبيق
 streamlit run app.py
+
 ```
 
-The app opens at `http://localhost:8501`. Upload a CSV and click **"Run analysis"**.
-
-> 💡 Recommended test dataset: the **Superstore Dataset** (Kaggle). Put the CSV anywhere — the upload happens from the interface.
-
----
-
-## Demo
-
-![Quick preview](docs/demo.gif)
+سيُفتح التطبيق على الرابط `http://localhost:8501`. ارفع ملف CSV ثم اضغط على **"Run analysis"**.
