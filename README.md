@@ -91,7 +91,8 @@ graph TD
 ## 📁 هيكل المشروع
 
 ```
-data-analyst-agents/
+
+Multi-Agent-Data-Analyst/
 ├── app.py            # واجهة Streamlit (رفع الملف، التشغيل، العرض)
 ├── graph.py          # بناء رسم LangGraph + التوجيه الشرطي
 ├── state.py          # تعريف الحالة المشتركة (TypedDict + reducers)
